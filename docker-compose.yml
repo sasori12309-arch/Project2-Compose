@@ -1,0 +1,51 @@
+version: '3.8'
+
+volumes:
+  jenkins-data:
+  docker-certs-ca:
+  docker-certs-client:
+
+services:
+ 
+  dind:
+    image: docker:dind # The official Docker image that runs in DinD mode.
+    container_name: dind # Names the container for easy reference.
+    privileged: true # REQUIRED for DinD to function correctly. Grants extended privileges to the container.
+    environment:
+      - DOCKER_TLS_CERTDIR=/certs # Environment variable telling Docker to generate TLS certificates in the /certs directory.
+    volumes:
+      - docker-certs-ca:/certs/ca # Persists the Certificate Authority certs.
+      - docker-certs-client:/certs/client # Persists the client certs.
+      - jenkins-data:/var/jenkins_home # Mounts the Jenkins home volume into DinD (needed for Docker CLI access from Jenkins agents).
+    networks:
+      - jenkins # Places this container on the custom 'jenkins' network.
+    user: root # Runs the container as the root user to avoid permission issues.
+    restart: unless-stopped # Ensures the container restarts automatically if it stops, unless manually killed.
+
+  # Jenkins Controller service: The main Jenkins server.
+  jenkins:
+    image: jenkins/jenkins:lts-jdk11 # The official Jenkins LTS image with Java 11.
+    container_name: jenkins
+    user: root # Runs Jenkins as root to avoid file permission issues with the Docker socket.
+    ports:
+      - "8080:8080" # Maps host port 8080 to Jenkins web UI port 8080.
+      - "50000:50000" # Maps host port 50000 for Jenkins agent communication.
+    environment:
+      - DOCKER_HOST=tcp://dind:2376 # Tells Jenkins' Docker CLI to use the DinD container on port 2376.
+      - DOCKER_CERT_PATH=/certs/client # Tells Jenkins' Docker CLI where to find the TLS certificates.
+      - DOCKER_TLS_VERIFY=1 # Enforces TLS verification for secure communication with the DinD daemon.
+    volumes:
+      - jenkins-data:/var/jenkins_home # Persists all Jenkins data (jobs, config, plugins) to the named volume.
+      - docker-certs-client:/certs/client:ro # Mounts the client certificates as read-only for Jenkins.
+      - /usr/bin/docker:/usr/bin/docker # Binds the host's Docker CLI binary into the container (alternative method).
+    depends_on:
+      - dind # Ensures the DinD container starts before the Jenkins container.
+    networks:
+      - jenkins # Places Jenkins on the same network as DinD so they can communicate.
+    restart: unless-stopped
+
+# Custom network to isolate communication between Jenkins and DinD.
+networks:
+  jenkins:
+    name: jenkins # Explicitly names the network 'jenkins'.
+    driver: bridge # Uses a bridge driver for the network.
